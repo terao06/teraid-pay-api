@@ -125,6 +125,10 @@ class PaymentService:
         if face_info.distance > threshold:
             TeraidPayApiLog.warning(f"顔画像が閾値を超えていません。 distance: {face_info.distance}")
             raise FaceEmbeddingNotFoundException("顔画像が登録されていません。")
+        TeraidPayApiLog.info(f"ユーザーを取得できました。 "
+                             f"ユーザーID: {face_info.user_id} "
+                             f"距離: {face_info.distance} "
+                             f"閾値: {threshold}")
 
         user = UserRepository().get_user_by_id(
             mysql_session=mysql_session,

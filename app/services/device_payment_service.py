@@ -1,7 +1,6 @@
 """会計からの顔認証決済を開始し、送信結果と冪等性を管理する。"""
 
 import base64
-import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -37,6 +36,7 @@ from app.core.exceptions.message import (
     DEVICE_CHECKOUT_PROCESSING_ERROR,
 )
 from app.core.utils.datetime import JST
+from app.core.utils.logging import TeraidPayApiLog
 from app.helpers.device_payment_chain_helper import DevicePaymentChainHelper
 from app.helpers.face_helper import FaceHelper
 from app.middlewares.transaction import get_mysql_db, get_postgres_db
@@ -52,8 +52,6 @@ from app.repositories.mysql.store_wallet_repository import StoreWalletRepository
 from app.repositories.mysql.user_repository import UserRepository
 from app.repositories.mysql.visit_session_repository import VisitSessionRepository
 from app.repositories.postgres.face_embedding_repository import FaceEmbeddingRepository
-
-logger = logging.getLogger(__name__)
 
 
 # 端末決済の送信で呼び出す関数だけを定義する。
@@ -239,8 +237,9 @@ class DevicePaymentService:
                 pending.status = PaymentStatus.SUBMITTED
                 repository.update_payment_request(session, pending)
         except Exception as error:
-            logger.warning(
-                "決済試行 %s のRPC受付状況を確認できません (%s)", payment_request_id, type(error).__name__
+            TeraidPayApiLog.warning(
+                "決済試行 %s のRPC受付状況を確認できません (%s)", payment_request_id, type(error).__name__,
+                stacklevel=2,
             )
             return DeviceFacePaymentResponse(payment_request_id=payment_request_id, status=PaymentStatus.REQUESTED), 202
 
@@ -319,7 +318,17 @@ class DevicePaymentService:
             postgres_session=postgres_session, embedding=embedding
         )
         if face is None or face.distance > 1.0:
+            TeraidPayApiLog.warning(f"顔情報が取得できませんでした。")
             raise FaceEmbeddingNotFoundException()
+
+        elif face.distance > 1.0:
+            TeraidPayApiLog.warning(f"顔画像が閾値を超えていません。 distance: {face.distance}")
+            raise FaceEmbeddingNotFoundException()
+
+        TeraidPayApiLog.info(f"ユーザーを取得できました。 "
+                            f"ユーザーID: {face.user_id} "
+                            f"距離: {face.distance} "
+                            f"閾値: {1.0}")
 
         user = UserRepository().get_user_by_id(mysql_session=mysql_session, user_id=face.user_id)
         if user is None:

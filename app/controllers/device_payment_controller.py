@@ -1,7 +1,5 @@
 """端末の顔認証決済サービスをHTTPエラー処理と接続する。"""
 
-import logging
-
 from app.core.exceptions.custom_exception import (
     CustomHttpException,
     DeviceCheckoutConflictException,
@@ -31,14 +29,13 @@ from app.core.exceptions.message import (
     WALLET_NOT_FOUND_ERROR,
     WALLET_NOT_PERMITTED_ERROR,
 )
+from app.core.utils.logging import TeraidPayApiLog
 from app.helpers.device_payment_chain_helper import DevicePaymentRpcUnavailable
 from app.models.requests.device_face_payment_request import DeviceFacePaymentRequest
 from app.models.responses.device_face_payment_response import DeviceFacePaymentResponse
 from app.models.responses.device_payment_result_response import DevicePaymentResultResponse
 from app.services.device_payment_result_service import DevicePaymentResultService
 from app.services.device_payment_service import DevicePaymentService
-
-logger = logging.getLogger(__name__)
 
 _PAYMENT_ERRORS = {
     DeviceCheckoutNotFoundException: (404, DEVICE_CHECKOUT_NOT_FOUND_ERROR),
@@ -99,7 +96,7 @@ class DevicePaymentController:
             status, message = _PAYMENT_ERRORS[type(error)]
             raise CustomHttpException.get_http_exception(status_code=status, message=message) from None
         except Exception as error:
-            logger.error("顔認証決済の開始に失敗しました (%s)", type(error).__name__)
+            TeraidPayApiLog.error("顔認証決済の開始に失敗しました (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(status_code=500, message=SERVER_ERROR) from None
 
     def verify_payment(
@@ -133,5 +130,5 @@ class DevicePaymentController:
                 status_code=503, message="決済結果を確認できませんでした。"
             ) from None
         except Exception as error:
-            logger.error("決済結果の確認に失敗しました (%s)", type(error).__name__)
+            TeraidPayApiLog.error("決済結果の確認に失敗しました (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(status_code=500, message=SERVER_ERROR) from None

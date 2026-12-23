@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.utils.logging import TeraidPayApiLog
 from app.models.mysql.base_model import Base as MySQLBase
 from app.models.postgres.base_model import Base as PostgresBase
 from app.models.postgres.face_embedding import FaceEmbedding
@@ -69,6 +70,17 @@ AWS_MOCK_ENV = {
     "S3_ENDPOINT": S3_ENDPOINT_URL,
     "SECRETS_MANAGER_ENDPOINT": SECRETS_MANAGER_ENDPOINT_URL,
 }
+
+
+def pytest_configure() -> None:
+    """テスト開始前にAPIと同じログ設定を初期化する。
+
+    Args:
+        なし。
+    Returns:
+        なし。
+    """
+    TeraidPayApiLog.setup(log_level="INFO", enable_file_logging=False)
 
 
 @pytest.fixture(scope="session")

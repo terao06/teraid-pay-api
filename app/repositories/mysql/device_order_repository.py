@@ -160,6 +160,42 @@ class DeviceOrderRepository:
         return mysql_session.execute(statement).tuples().all()
 
 
+    def get_unpaid_items_session(
+        self, mysql_session: Session, device_uuid: str, visit_session_id: int
+    ) -> tuple[int, VisitSessionStatus | None] | None:
+        """利用可能な端末の店舗IDと、その端末に属する来店セッションの状態を取得する。
+
+        Args:
+            mysql_session: 参照処理中のMySQLセッション。
+            device_uuid: 検証済み端末アクセストークンのUUID。
+            visit_session_id: 照会対象の来店セッションID。
+
+        Returns:
+            店舗IDとセッション状態。端末が利用不可ならNone、セッションが対象外なら状態のみNone。
+        """
+        statement = (
+            select(Device.store_id, VisitSession.status)
+            .select_from(Device)
+            .outerjoin(
+                VisitSession,
+                and_(
+                    VisitSession.device_id == Device.device_id,
+                    VisitSession.visit_session_id == visit_session_id,
+                ),
+            )
+            .where(
+                Device.device_uuid == device_uuid,
+                Device.activated_at.is_not(None),
+                Device.is_active.is_(True),
+                Device.deleted_at.is_(None),
+            )
+        )
+        result = mysql_session.execute(statement).tuples().one_or_none()
+        if result is None:
+            return None
+        store_id, status = result
+        return store_id, status
+
     def has_unpaid_orders(self, mysql_session: Session, store_id: int, visit_session_id: int) -> bool:
         """指定店舗の来店セッションに未払い注文が残っているかを調べる。
 
@@ -193,9 +229,9 @@ class DeviceOrderRepository:
         """来店セッションの未払い注文と保存済み明細を1回のSELECTで取得する。
 
         Args:
-            mysql_session: 対象の端末行とセッション行をロックしたMySQLセッション。
+            mysql_session: 参照または会計作成に使うMySQLセッション。
             store_id: 認証済み端末の所属店舗ID。
-            visit_session_id: 会計を作成する来店セッションID。
+            visit_session_id: 未払い注文を参照する来店セッションID。
 
         Returns:
             未払い注文と明細の結合行。未払い注文がなければ空。

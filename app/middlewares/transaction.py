@@ -1,6 +1,5 @@
 """データベースへの接続とトランザクションの制御を提供する。"""
 
-import logging
 from collections.abc import Callable
 from functools import lru_cache, partial, wraps
 
@@ -11,8 +10,8 @@ from app.core.database.mysql import MySQLDatabase
 from app.core.database.postgres import PostgresSQLDatabase
 from app.core.exceptions.custom_exception import CustomHttpException
 from app.core.exceptions.message import SERVER_ERROR, VERIFY_ERROR
+from app.core.utils.logging import TeraidPayApiLog
 
-logger = logging.getLogger(__name__)
 MYSQL_ROLLBACK_CALLBACKS_KEY = "mysql_rollback_callbacks"
 
 
@@ -39,7 +38,7 @@ def _run_mysql_rollback_callbacks(session) -> None:
         try:
             callback()
         except Exception:
-            logger.exception("Error during MySQL rollback compensation")
+            TeraidPayApiLog.error("Error during MySQL rollback compensation", exc_info=True, stacklevel=2)
 
 
 @lru_cache()
@@ -111,13 +110,13 @@ def mysql_transaction(
                     session.rollback()
                     _run_mysql_rollback_callbacks(session)
                     if log_error_details:
-                        logger.error("Error during transaction: %s", error)
+                        TeraidPayApiLog.error("Error during transaction: %s", error, stacklevel=2)
                     raise
         except Exception as error:
             if not http_500_on_error or isinstance(error, HTTPException):
                 raise
             if not log_error_details:
-                logger.error("Error during MySQL transaction (%s)", type(error).__name__)
+                TeraidPayApiLog.error("Error during MySQL transaction (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(
                 status_code=500,
                 message=SERVER_ERROR,
@@ -200,7 +199,7 @@ def postgres_transaction(func):
                 return result
             except Exception as e:
                 session.rollback()
-                logger.error(f"Error during transaction: {e}")
+                TeraidPayApiLog.error(f"Error during transaction: {e}", stacklevel=2)
                 raise
 
     return wrapper

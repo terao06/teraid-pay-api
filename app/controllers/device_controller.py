@@ -1,7 +1,5 @@
 """端末用APIのトランザクションとHTTPエラー変換を提供する。"""
 
-import logging
-
 from sqlalchemy.orm import Session
 
 from app.core.exceptions.custom_exception import (
@@ -26,6 +24,7 @@ from app.core.exceptions.message import (
     VISIT_SESSION_CONFLICT_ERROR,
     VISIT_SESSION_NOT_FOUND_ERROR,
 )
+from app.core.utils.logging import TeraidPayApiLog
 from app.middlewares.transaction import mysql_transaction
 from app.models.requests.device_access_token_request import DeviceAccessTokenRequest
 from app.models.requests.device_activate_request import DeviceActivateRequest
@@ -38,14 +37,12 @@ from app.models.responses.device_checkout_create_response import DeviceCheckoutC
 from app.models.responses.device_menu_item_list_response import DeviceMenuItemListResponse
 from app.models.responses.device_order_create_response import DeviceOrderCreateResponse
 from app.models.responses.device_order_history_response import DeviceOrderHistoryResponse
+from app.models.responses.device_unpaid_items_response import DeviceUnpaidItemsResponse
 from app.models.responses.menu_category_response import DeviceMenuCategoryListResponse
 from app.models.responses.visit_session_complete_response import VisitSessionCompleteResponse
 from app.models.responses.visit_session_start_response import VisitSessionStartResponse
 from app.services.device_order_service import DeviceOrderService
 from app.services.device_service import DeviceService
-
-
-logger = logging.getLogger(__name__)
 
 
 class DeviceController:
@@ -87,7 +84,7 @@ class DeviceController:
                 message=DEVICE_ACTIVATION_CODE_INVALID_ERROR,
             ) from None
         except Exception as error:
-            logger.error("端末初回有効化処理に失敗しました (%s)", type(error).__name__)
+            TeraidPayApiLog.error("端末初回有効化処理に失敗しました (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(
                 status_code=500,
                 message=SERVER_ERROR,
@@ -123,7 +120,7 @@ class DeviceController:
                 message=DEVICE_AUTHENTICATION_FAILED_ERROR,
             ) from None
         except Exception as error:
-            logger.error("端末アクセストークン発行処理に失敗しました (%s)", type(error).__name__)
+            TeraidPayApiLog.error("端末アクセストークン発行処理に失敗しました (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(
                 status_code=500,
                 message=SERVER_ERROR,
@@ -169,7 +166,7 @@ class DeviceController:
                 message=VISIT_SESSION_CONFLICT_ERROR,
             ) from None
         except Exception as error:
-            logger.error("来店セッション開始処理に失敗しました (%s)", type(error).__name__)
+            TeraidPayApiLog.error("来店セッション開始処理に失敗しました (%s)", type(error).__name__, stacklevel=2)
             raise CustomHttpException.get_http_exception(
                 status_code=500,
                 message=SERVER_ERROR,
@@ -264,6 +261,39 @@ class DeviceController:
                 status_code=422,
                 message=DEVICE_ORDER_INVALID_ERROR,
             ) from None
+
+    @mysql_transaction(log_error_details=False, http_500_on_error=True)
+    def get_unpaid_items(
+        self, mysql_session: Session, device_uuid: str, visit_session_id: int
+    ) -> DeviceUnpaidItemsResponse:
+        """未払い注文明細を単一のスナップショットで取得する。
+
+        Args:
+            mysql_session: デコレーターが渡すMySQLセッション。
+            device_uuid: 検証済み端末アクセストークンのUUID。
+            visit_session_id: 取得対象の来店セッションID。
+
+        Returns:
+            現在の未払い数量と、注文時の商品・オプション明細。
+
+        Raises:
+            HTTPException: 端末認証失敗は401、対象なしは404、決済処理中は409、取得失敗は500。
+        """
+        try:
+            mysql_session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            return DeviceOrderService().get_unpaid_items(mysql_session, device_uuid, visit_session_id)
+        except UnauthorizedException:
+            raise CustomHttpException.get_http_exception(
+                status_code=401,
+                message=DEVICE_AUTHENTICATION_FAILED_ERROR,
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from None
+        except VisitSessionNotFoundException:
+            raise CustomHttpException.get_http_exception(
+                status_code=404, message=VISIT_SESSION_NOT_FOUND_ERROR
+            ) from None
+        except DeviceCheckoutConflictException as error:
+            raise CustomHttpException.get_http_exception(status_code=409, message=str(error)) from None
 
     @mysql_transaction(log_error_details=False, http_500_on_error=True)
     def create_checkout(

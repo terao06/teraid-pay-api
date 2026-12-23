@@ -44,6 +44,12 @@ from app.models.responses.device_order_history_response import (
     DeviceOrderHistoryOptionResponse,
     DeviceOrderHistoryResponse,
 )
+from app.models.responses.device_unpaid_items_response import (
+    DeviceUnpaidItemOptionResponse,
+    DeviceUnpaidItemResponse,
+    DeviceUnpaidItemsResponse,
+    DeviceUnpaidOrderResponse,
+)
 from app.repositories.mysql.device_order_repository import DeviceOrderRepository
 from app.repositories.mysql.device_repository import DeviceRepository
 from app.repositories.mysql.visit_session_repository import VisitSessionRepository
@@ -101,6 +107,70 @@ class DeviceOrderService:
                 for order, items in details.values()
             ]
         )
+
+    def get_unpaid_items(
+        self, mysql_session: Session, device_uuid: str, visit_session_id: int
+    ) -> DeviceUnpaidItemsResponse:
+        """別会計で選べる注文明細と未払い数量を取得する。
+
+        Args:
+            mysql_session: 注文と支払済み数量を同じ時点で参照するMySQLセッション。
+            device_uuid: 検証済み端末アクセストークンのUUID。
+            visit_session_id: 対象の来店セッションID。
+
+        Returns:
+            注文時の商品・オプションと現在の未払い数量。対象がなければ空の注文一覧。
+
+        Raises:
+            UnauthorizedException: 端末が利用できない場合。
+            VisitSessionNotFoundException: 認証済み端末の対象セッションがないか終了済みの場合。
+            DeviceCheckoutConflictException: 来店セッションが決済処理中の場合。
+        """
+        repository = DeviceOrderRepository()
+        context = repository.get_unpaid_items_session(mysql_session, device_uuid, visit_session_id)
+        if context is None:
+            raise UnauthorizedException()
+
+        store_id, status = context
+        if status == VisitSessionStatus.CHECKOUT_PROCESSING:
+            raise DeviceCheckoutConflictException(DEVICE_CHECKOUT_PROCESSING_ERROR)
+        if status != VisitSessionStatus.ACTIVE:
+            raise VisitSessionNotFoundException()
+
+        rows = repository.get_checkout_orders(mysql_session, store_id, visit_session_id)
+        details = self._group_checkout_order_details(rows)
+        paid_quantities = repository.get_paid_checkout_quantities(mysql_session, visit_session_id)
+        unpaid_orders: list[DeviceUnpaidOrderResponse] = []
+        for order, lines in details.values():
+            unpaid_items: list[DeviceUnpaidItemResponse] = []
+            for item_id, (item, options) in lines.items():
+                unpaid_quantity = item.quantity - paid_quantities.get(item_id, 0)
+                if unpaid_quantity <= 0:
+                    continue
+                unpaid_items.append(
+                    DeviceUnpaidItemResponse(
+                        menu_order_item_id=item_id,
+                        menu_item_name=item.menu_item_name,
+                        unpaid_quantity=unpaid_quantity,
+                        options=[
+                            DeviceUnpaidItemOptionResponse(
+                                option_group_name=option.option_group_name,
+                                option_name=option.option_name,
+                                option_quantity=option.option_quantity,
+                            )
+                            for option in options
+                        ],
+                    )
+                )
+            if unpaid_items:
+                unpaid_orders.append(
+                    DeviceUnpaidOrderResponse(
+                        menu_order_id=order.menu_order_id,
+                        token_symbol=order.token_symbol,
+                        items=unpaid_items,
+                    )
+                )
+        return DeviceUnpaidItemsResponse(orders=unpaid_orders)
 
     def create_checkout(
         self,

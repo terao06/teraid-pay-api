@@ -27,6 +27,7 @@ from app.models.responses.device_menu_item_list_response import DeviceMenuItemLi
 from app.models.responses.device_order_create_response import DeviceOrderCreateResponse
 from app.models.responses.device_order_history_response import DeviceOrderHistoryResponse
 from app.models.responses.device_payment_result_response import DevicePaymentResultResponse
+from app.models.responses.device_unpaid_items_response import DeviceUnpaidItemsResponse
 from app.models.responses.menu_category_response import DeviceMenuCategoryListResponse
 from app.models.responses.visit_session_complete_response import VisitSessionCompleteResponse
 from app.models.responses.visit_session_start_response import VisitSessionStartResponse
@@ -194,6 +195,31 @@ def get_order_history(
     """
     device_uuid = get_device_token_uuid(credentials)
     return DeviceController().get_order_history(device_uuid=device_uuid, visit_session_id=path.visit_session_id)
+
+
+@device_router.get("/visit-sessions/{visit_session_id}/unpaid-items")
+@response_device_rapper()
+@request_device_rapper()
+def get_unpaid_items(
+    response: Response,
+    path: Annotated[DeviceOrderPathRequest, Depends()],
+    credentials: HTTPAuthorizationCredentials | None = Depends(device_bearer_scheme),
+) -> DeviceUnpaidItemsResponse:
+    """認証済み端末の来店セッションから別会計で選べる未払い明細を返す。
+
+    Args:
+        response: 成功時のキャッシュ制御を設定するレスポンス。
+        path: 来店セッションIDを含む検証済みのパス入力。
+        credentials: AuthorizationヘッダーのBearer認証情報。
+
+    Returns:
+        注文時の商品名、オプション、現在の未払い数量を含む注文一覧。
+
+    Raises:
+        HTTPException: 認証、セッション状態、入力検証または取得に失敗した場合。
+    """
+    device_uuid = get_device_token_uuid(credentials)
+    return DeviceController().get_unpaid_items(device_uuid=device_uuid, visit_session_id=path.visit_session_id)
 
 
 @device_router.post("/visit-sessions/{visit_session_id}/checkouts", status_code=201)
